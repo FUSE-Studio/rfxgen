@@ -23,10 +23,14 @@ env:
 jobs:
   validate-tag:
     runs-on: docker
+    # node, not alpine: actions/checkout is a JavaScript action and runs inside
+    # this container. git, because the validator's ratchet uses ls-remote.
     container:
-      image: docker.io/alpine:3.21
+      image: docker.io/node:22-bookworm-slim
     steps:
-      - run: apk add --no-cache git bash
+      - run: |
+          apt-get update -qq
+          apt-get install -y --no-install-recommends git ca-certificates
       - uses: actions/checkout@v4
         with:
           fetch-depth: 1
