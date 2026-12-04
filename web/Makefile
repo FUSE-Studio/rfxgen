@@ -87,8 +87,8 @@ clean:
 # deploy. Laravel no longer syncs this into its own public/.
 # ---------------------------------------------------------------------------
 
-AWS_PROFILE            ?= terraform-dev
-PROD_AWS_PROFILE       ?= terraform-prod
+AWS_PROFILE            ?= fuse-dev
+PROD_AWS_PROFILE       ?= fuse-prod
 SATELLITE_BUCKET_PARAM ?= /laravel/satellite-apps-bucket
 
 # S3 key prefix. Matches the Laravel route (/sfx) rather than this repo's name,

@@ -1,0 +1,71 @@
+# Publish the rfxgen web build to the satellite CDN (my.fusestudio.net/sfx).
+#
+# Same release convention as BlocklyDuino's publish.yml: dev<date>.<nn> ships
+# to the dev bucket, v<date>.<nn> to prod, and scripts/validate-release-tag.sh
+# enforces the real format and the forward-only ratchet before any credential
+# is in scope. The old moving `dev`/`prod` tags never match these globs.
+#
+# AWS access is the forgejo-satellite-sfx-publish role, assumed with this
+# job's OIDC token: it trusts only this repo's dev20* (dev) or v20* (prod)
+# tags and may only write sfx/ (infra/fuse-laravel modules/satellite-cdn).
+
+name: publish
+
+on:
+  push:
+    tags:
+      - 'dev20*'
+      - 'v20*'
+
+env:
+  AWS_REGION: us-east-2
+
+jobs:
+  validate-tag:
+    runs-on: docker
+    container:
+      image: docker.io/alpine:3.21
+    steps:
+      - run: apk add --no-cache git bash
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - run: ./scripts/validate-release-tag.sh "${{ github.ref_name }}"
+
+  publish:
+    needs: validate-tag
+    runs-on: docker
+    # Forgejo's switch for the OIDC token (it ignores `permissions:`).
+    enable-openid-connect: true
+    container:
+      image: docker.io/emscripten/emsdk:5.0.3
+    steps:
+      - name: Install the AWS CLI
+        run: |
+          apt-get update -qq
+          apt-get install -y --no-install-recommends python3-pip
+          pip3 install --quiet --break-system-packages awscli
+
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Build and test the engine
+        run: make -C web test
+
+      # The role, and so the account, follows the tag; the Makefile's
+      # --profile then resolves to this job's OIDC token.
+      - name: Assume the publish role
+        run: |
+          case "$GITHUB_REF_NAME" in
+            dev20*) profile=fuse-dev  account=936888030058 target=publish-dev ;;
+            v20*)   profile=fuse-prod account=831221351834 target=publish-prod ;;
+            *) echo "no environment for tag '$GITHUB_REF_NAME'" >&2; exit 1 ;;
+          esac
+          ./scripts/aws-oidc-profile.sh "$profile" "$account" forgejo-satellite-sfx-publish
+          echo "PUBLISH_TARGET=$target" >> "$GITHUB_ENV"
+
+      - name: Publish
+        run: |
+          git status --porcelain
+          make -C web "$PUBLISH_TARGET"
