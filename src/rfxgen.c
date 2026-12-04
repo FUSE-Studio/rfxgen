@@ -160,7 +160,7 @@
 #include "rfxgen.h"                         // Sound generation library
 
 #define RAYGUI_IMPLEMENTATION
-#include "raygui.h"                         // Required for: IMGUI controls
+#include "external/raygui.h"                // Required for: immediate-mode gui controls
 
 #undef RAYGUI_IMPLEMENTATION                // Avoid including raygui implementation again
 
@@ -229,7 +229,6 @@ static const char *toolDescription = TOOL_DESCRIPTION;
 // NOTE: Max length depends on OS, in Windows MAX_PATH = 256
 static char inFileName[512] = { 0 };        // Input file name (required in case of drag & drop over executable)
 static char outFileName[512] = { 0 };       // Output file name (required for file save/export)
-static char presetType[512] = { 0 };        // Type of the preset to be generated
 
 static float volumeValue = 0.6f;            // Master volume
 
@@ -248,7 +247,7 @@ static void DrawWave(Wave *wave, Rectangle bounds, Color color);    // Draw wave
 static void WaitTimePlayer(int ms);             // Simple time wait in milliseconds for the CLI player
 static void PlayWaveCLI(Wave wave);             // Play provided wave through CLI
 #if !defined(_WIN32)
-static int kbhit(void);                         // Check if a key has been pressed
+static int kbhit(void);                         // Check if key has been pressed
 static char getch(void) { return getchar(); }   // Get pressed character
 #endif
 #endif // PLATFORM_DESKTOP
@@ -270,7 +269,7 @@ int main(int argc, char *argv[])
             (strcmp(argv[1], "-h") != 0) &&
             (strcmp(argv[1], "--help") != 0))       // One argument (file dropped over executable?)
         {
-            if (IsFileExtension(argv[1], ".rfx"))   // || IsFileExtension(argv[1], ".sfs"))
+            if (IsFileExtension(argv[1], ".rfx")) //|| IsFileExtension(argv[1], ".sfs"))
             {
                 strcpy(inFileName, argv[1]);        // Read input filename to open with gui interface
             }
@@ -296,6 +295,7 @@ int main(int argc, char *argv[])
 
     //SetConfigFlags(FLAG_MSAA_4X_HINT);        // Window configuration flags
     InitWindow(screenWidth, screenHeight, TextFormat("%s v%s | %s", toolName, toolVersion, toolDescription));
+    EnableEventWaiting();
     SetExitKey(0);
 
     InitAudioDevice();
@@ -386,7 +386,7 @@ int main(int argc, char *argv[])
     }
     //-----------------------------------------------------------------------------------
 
-    // Check if a wave parameters file has been provided on command line
+    // Check if wave parameters file has been provided on command line
     if (inFileName[0] != '\0')
     {
         // Clean everything (just in case)
@@ -418,13 +418,13 @@ int main(int argc, char *argv[])
     for (int i = 0; i < MAX_WAVE_SLOTS; i++) SetSoundVolume(sound[i], volumeValue);
 
     // Render texture to draw wave at x2, it will be scaled down with bilinear filtering (cheapre than MSAA x4)
-    RenderTexture2D waveTarget = LoadRenderTexture((int)waveRec.width*2, (int)waveRec.height*2);
-    SetTextureFilter(waveTarget.texture, TEXTURE_FILTER_BILINEAR);
+    RenderTexture2D rtWave = LoadRenderTexture((int)waveRec.width*2, (int)waveRec.height*2);
+    SetTextureFilter(rtWave.texture, TEXTURE_FILTER_BILINEAR);
 
     // Render texture to draw full screen, enables screen scaling
     // NOTE: If screen is scaled, mouse input should be scaled proportionally
-    RenderTexture2D screenTarget = LoadRenderTexture(GetScreenWidth(), GetScreenHeight());
-    SetTextureFilter(screenTarget.texture, TEXTURE_FILTER_POINT);
+    RenderTexture2D target = LoadRenderTexture(GetScreenWidth(), GetScreenHeight());
+    SetTextureFilter(target.texture, TEXTURE_FILTER_POINT);
 
     GuiLoadStyleGenesis();  // Load initial style
 
@@ -446,7 +446,7 @@ int main(int argc, char *argv[])
     //--------------------------------------------------------------------------------------
 
     // Main game loop
-    while (!closeWindow)    // Detect window close button
+    while (!closeWindow)    // Program must finish
     {
         // WARNING: ASINCIFY requires this line,
         // it contains the call to emscripten_sleep() for PLATFORM_WEB
@@ -686,13 +686,13 @@ int main(int argc, char *argv[])
         // Draw
         //----------------------------------------------------------------------------------
         // Render wave data to texture
-        BeginTextureMode(waveTarget);
+        BeginTextureMode(rtWave);
             ClearBackground(GetColor(GuiGetStyle(DEFAULT, BACKGROUND_COLOR)));
-            DrawWave(&wave[mainToolbarState.soundSlotActive], (Rectangle){ 0, 0, (float)waveTarget.texture.width, (float)waveTarget.texture.height }, GetColor(GuiGetStyle(DEFAULT, TEXT_COLOR_PRESSED)));
+            DrawWave(&wave[mainToolbarState.soundSlotActive], (Rectangle){ 0, 0, (float)rtWave.texture.width, (float)rtWave.texture.height }, GetColor(GuiGetStyle(DEFAULT, TEXT_COLOR_PRESSED)));
         EndTextureMode();
 
         // Render all screen to texture (for scaling)
-        BeginTextureMode(screenTarget);
+        BeginTextureMode(target);
             ClearBackground(GetColor(GuiGetStyle(DEFAULT, BACKGROUND_COLOR)));
 
             // rFXGen Layout: controls drawing
@@ -771,7 +771,7 @@ int main(int argc, char *argv[])
 
             // Draw Wave form
             //--------------------------------------------------------------------------------
-            DrawTextureEx(waveTarget.texture, (Vector2){ waveRec.x, waveRec.y }, 0.0f, 0.5f, WHITE);
+            DrawTextureEx(rtWave.texture, (Vector2){ waveRec.x, waveRec.y }, 0.0f, 0.5f, WHITE);
             DrawRectangle((int)waveRec.x, (int)waveRec.y + (int)waveRec.height/2, (int)waveRec.width, 1, Fade(GetColor(GuiGetStyle(DEFAULT, TEXT_COLOR_FOCUSED)), 0.6f));
             DrawRectangleLinesEx(waveRec, 1.0f, GetColor(GuiGetStyle(DEFAULT, LINE_COLOR)));
             //--------------------------------------------------------------------------------
@@ -818,15 +818,16 @@ int main(int argc, char *argv[])
             if (showIssueReportWindow)
             {
                 Rectangle messageBox = { (float)screenWidth/2 - 300/2, (float)screenHeight/2 - 190/2 - 20, 300, 190 };
-                int result = GuiMessageBox(messageBox, "#220#Report Issue",
-                    "Do you want to report any issue or\nfeature request for this program?\n\ngithub.com/raysan5/rfxgen", "#186#Report on GitHub");
+                int btnActive = -1;
+                GuiMessageBox(messageBox, "#220#Report Issue",
+                    "Do you want to report any issue or\nfeature request for this program?\n\ngithub.com/raysan5/rfxgen", "#186#Report on GitHub", &btnActive);
 
-                if (result == 1)    // Report issue pressed
+                if (btnActive == 1) // Report issue pressed
                 {
                     OpenURL("https://github.com/raysan5/rfxgen/issues");
                     showIssueReportWindow = false;
                 }
-                else if (result == 0) showIssueReportWindow = false;
+                else if (btnActive == 0) showIssueReportWindow = false;
             }
             //----------------------------------------------------------------------------------------
 
@@ -835,7 +836,8 @@ int main(int argc, char *argv[])
             if (showExportWindow)
             {
                 Rectangle messageBox = { (float)screenWidth/2 - 248/2, (float)screenHeight/2 - 150, 248, 208 };
-                int result = GuiMessageBox(messageBox, "#7#Export Wave File", " ", "#7# Export Wave");
+                int btnActive = -1;
+                GuiMessageBox(messageBox, "#7#Export Wave File", " ", "#7# Export Wave", &btnActive);
 
                 GuiLabel((Rectangle){ messageBox.x + 12, messageBox.y + 24 + 12, 106, 24 }, "File Format:");
                 GuiLabel((Rectangle){ messageBox.x + 12, messageBox.y + 24 + 12 + 24 + 8, 106, 24 }, "Sample Rate:");
@@ -849,7 +851,7 @@ int main(int argc, char *argv[])
                 GuiEnable();
                 GuiComboBox((Rectangle){ messageBox.x + 12 + 100, messageBox.y + 24 + 12 + 72 + 24, 124, 24 }, "Mono;Stereo", &channelsActive);
 
-                if (result == 1)    // Export button pressed
+                if (btnActive == 1)    // Export button pressed
                 {
                     // Update export option from combobox selections
                     if (sampleRateActive == 0) exportSampleRate = 22050;
@@ -867,7 +869,7 @@ int main(int argc, char *argv[])
                     memset(outFileName, 0, 512);
                     strcpy(outFileName, "sound");
                 }
-                else if (result == 0) showExportWindow = false;
+                else if (btnActive == 0) showExportWindow = false;
             }
             //----------------------------------------------------------------------------------
 
@@ -875,10 +877,12 @@ int main(int argc, char *argv[])
             //----------------------------------------------------------------------------------------
             if (showExitWindow)
             {
-                int result = GuiMessageBox((Rectangle){ (float)screenWidth/2 - 125, (float)screenHeight/2 - 50, 250, 100 }, "#159#Closing rFXGen", "Do you really want to exit?", "Yes;No");
+                int btnActive = -1;
+                GuiMessageBox((Rectangle){ (float)screenWidth/2 - 125, (float)screenHeight/2 - 50, 250, 100 },
+                    "#159#Closing rFXGen", "Do you really want to exit?", "#112#Yes;#113#No", &btnActive);
 
-                if ((result == 0) || (result == 2)) showExitWindow = false;
-                else if (result == 1) closeWindow = true;
+                if ((btnActive == 0) || (btnActive == 2)) showExitWindow = false;
+                else if (btnActive == 1) closeWindow = true;
             }
             //----------------------------------------------------------------------------------------
 
@@ -907,10 +911,12 @@ int main(int argc, char *argv[])
             //----------------------------------------------------------------------------------------
             if (showSaveFileDialog)
             {
+                int result = -1;
 #if defined(CUSTOM_MODAL_DIALOGS)
-                int result = GuiTextInputBox((Rectangle){ screenWidth/2 - 280/2, screenHeight/2 - 112/2 - 30, 280, 112 }, "#2#Save sound file as...", NULL, "#2#Save", outFileName, 512, NULL);
+                GuiTextInputBox((Rectangle){ screenWidth/2 - 280/2, screenHeight/2 - 112/2 - 30, 280, 112 },
+                    "#2#Save sound file as...", NULL, outFileName, 512, "#2#Save", &result, NULL);
 #else
-                int result = GuiFileDialog(DIALOG_SAVE_FILE, "Save sound parameters file...", outFileName, "*.rfx", "Sound Param Files (*.rfx)");
+                result = GuiFileDialog(DIALOG_SAVE_FILE, "Save sound parameters file...", outFileName, "*.rfx", "Sound Param Files (*.rfx)");
 #endif
                 if (result == 1)
                 {
@@ -935,9 +941,11 @@ int main(int argc, char *argv[])
             //----------------------------------------------------------------------------------------
             if (showExportFileDialog)
             {
+                int result = -1;
 #if defined(CUSTOM_MODAL_DIALOGS)
                 //int result = GuiFileDialog(DIALOG_TEXTINPUT, "Export wave file...", outFileName, "Ok;Cancel", NULL);
-                int result = GuiTextInputBox((Rectangle){ screenWidth/2 - 280/2, screenHeight/2 - 112/2 - 30, 280, 112 }, "#7#Export wave file...", NULL, "#7#Export", outFileName, 512, NULL);
+                GuiTextInputBox((Rectangle){ screenWidth/2 - 280/2, screenHeight/2 - 112/2 - 30, 280, 112 },
+                    "#7#Export wave file...", NULL, outFileName, 512, "#7#Export", &result, NULL);
 #else
                 // Consider different supported file types
                 char fileTypeFilters[64] = { 0 };
@@ -947,7 +955,7 @@ int main(int argc, char *argv[])
                 else if (fileTypeActive == 2) { strcpy(fileTypeFilters, "*.raw"); strcat(outFileName, ".raw"); }
                 else if (fileTypeActive == 3) { strcpy(fileTypeFilters, "*.h"); strcat(outFileName, ".h"); }
 
-                int result = GuiFileDialog(DIALOG_SAVE_FILE, "Export wave file...", outFileName, fileTypeFilters, TextFormat("File type (%s)", fileTypeFilters));
+                result = GuiFileDialog(DIALOG_SAVE_FILE, "Export wave file...", outFileName, fileTypeFilters, TextFormat("File type (%s)", fileTypeFilters));
 #endif
                 if (result == 1)
                 {
@@ -1036,8 +1044,8 @@ int main(int argc, char *argv[])
             ClearBackground(GetColor(GuiGetStyle(DEFAULT, BACKGROUND_COLOR)));
 
             // Draw render texture to screen
-            if (screenSizeDouble) DrawTexturePro(screenTarget.texture, (Rectangle){ 0, 0, (float)screenTarget.texture.width, -(float)screenTarget.texture.height }, (Rectangle){ 0, 0, (float)screenTarget.texture.width*2, (float)screenTarget.texture.height*2 }, (Vector2){ 0, 0 }, 0.0f, WHITE);
-            else DrawTextureRec(screenTarget.texture, (Rectangle){ 0, 0, (float)screenTarget.texture.width, -(float)screenTarget.texture.height }, (Vector2){ 0, 0 }, WHITE);
+            if (screenSizeDouble) DrawTexturePro(target.texture, (Rectangle){ 0, 0, (float)target.texture.width, -(float)target.texture.height }, (Rectangle){ 0, 0, (float)target.texture.width*2, (float)target.texture.height*2 }, (Vector2){ 0, 0 }, 0.0f, WHITE);
+            else DrawTextureRec(target.texture, (Rectangle){ 0, 0, (float)target.texture.width, -(float)target.texture.height }, (Vector2){ 0, 0 }, WHITE);
 
         EndDrawing();
         //------------------------------------------------------------------------------------
@@ -1051,8 +1059,8 @@ int main(int argc, char *argv[])
         UnloadWave(wave[i]);    // Unload wave slots (free done internally)
     }
 
-    UnloadRenderTexture(screenTarget);
-    UnloadRenderTexture(waveTarget);
+    UnloadRenderTexture(target);
+    UnloadRenderTexture(rtWave);
 
     CloseAudioDevice();         // Close audio device
     CloseWindow();              // Close window and OpenGL context
@@ -1119,6 +1127,7 @@ static void ProcessCommandLine(int argc, char *argv[])
     // CLI required variables
     bool showUsageInfo = false;         // Toggle command line usage info
     char playFileName[512] = { 0 };     // Play file name
+    char presetType[32] = { 0 };        // Type of the preset to be generated
 
     int sampleRate = 44100;             // Default conversion sample rate
     int sampleSize = 16;                // Default conversion sample size
@@ -1228,7 +1237,7 @@ static void ProcessCommandLine(int argc, char *argv[])
         }
         else if ((strcmp(argv[i], "-g") == 0) || (strcmp(argv[i], "--generate") == 0))
         {
-            strcpy(presetType, argv[i + 1]); // saves the preset to generate
+            strcpy(presetType, argv[i + 1]); // Saves the preset to generate
         }
     }
 
@@ -1424,7 +1433,7 @@ static void PlayWaveCLI(Wave wave)
 }
 
 #if !defined(_WIN32)
-// Check if a key has been pressed
+// Check if key has been pressed
 static int kbhit(void)
 {
     struct termios oldt = { 0 };
