@@ -54,6 +54,13 @@ jobs:
         with:
           fetch-depth: 1
 
+      # The image's PATH starts with /emsdk, which holds a node/ *directory*.
+      # make 4.3 (Ubuntu 24.04) execs simple commands itself and stops at that
+      # directory ("node: Permission denied"); the shell skips it. Put the
+      # real node bin first for the remaining steps.
+      - name: Put node ahead of /emsdk on PATH
+        run: dirname "$(command -v node)" >> "$GITHUB_PATH"
+
       - name: Build and test the engine
         run: make -C web test
 
